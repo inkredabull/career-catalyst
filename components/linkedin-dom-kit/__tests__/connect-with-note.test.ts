@@ -1,0 +1,70 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { connectWithNote } from '../src/connect-with-note.js';
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('connectWithNote', () => {
+  it('returns CONNECTED synchronously and does not click anything for a 1st-degree profile', async () => {
+    document.body.innerHTML = `
+      <div>
+        <h1>Jane Doe</h1><span>1st</span>
+        <button aria-label="Invite Jane Doe to connect">Connect</button>
+      </div>
+    `;
+    const clicked = vi.fn();
+    document.querySelector('button')!.addEventListener('click', clicked);
+
+    const result = connectWithNote('hi there');
+    expect(result).toBe('CONNECTED');
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  it('returns PENDING synchronously for an already-pending invite', () => {
+    document.body.innerHTML = `<h1>Jane Doe</h1><button>Pending</button>`;
+    const result = connectWithNote('hi there');
+    expect(result).toBe('PENDING');
+  });
+
+  it('returns STARTED and, via the direct Connect button, opens the note modal and fills it', async () => {
+    document.body.innerHTML = `
+      <h1>Jane Doe</h1>
+      <button aria-label="Invite Jane Doe to connect">Connect</button>
+    `;
+    const connectBtn = document.querySelector('button')!;
+    connectBtn.addEventListener('click', () => {
+      // Simulate LinkedIn's invitation modal appearing after Connect is clicked.
+      const addNote = document.createElement('a');
+      addNote.textContent = 'Add a note';
+      addNote.addEventListener('click', () => {
+        document.body.insertAdjacentHTML('beforeend', '<textarea></textarea>');
+      });
+      document.body.appendChild(addNote);
+    });
+
+    const logs: string[] = [];
+    const result = connectWithNote('Great to meet you!', { onLog: m => logs.push(m) });
+    expect(result).toBe('STARTED');
+
+    // Flush the 3s post-click sleep + the "Add a note" / textarea polling.
+    await vi.advanceTimersByTimeAsync(15000);
+
+    const ta = document.querySelector('textarea') as HTMLTextAreaElement | null;
+    expect(ta).not.toBeNull();
+    expect(ta?.value).toBe('Great to meet you!');
+  });
+
+  it('reports NO_BUTTON via onError when neither Connect nor More can be found', async () => {
+    document.body.innerHTML = `<h1>Jane Doe</h1>`;
+    const onError = vi.fn();
+    connectWithNote('hi', { onError });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onError).toHaveBeenCalledWith('NO_BUTTON');
+  });
+});

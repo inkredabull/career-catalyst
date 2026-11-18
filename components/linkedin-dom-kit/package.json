@@ -1,0 +1,28 @@
+{
+  "name": "@inkredabull/career-catalyst-linkedin-dom",
+  "version": "1.0.0",
+  "description": "Canonical LinkedIn connect/note DOM automation — shared between the chrome-extension content script and the linkedin-automation CLI's injected scripts",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc && node scripts/build-browser-bundle.mjs && node scripts/sync-extension-copy.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.7.0",
+    "esbuild": "^0.24.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1021,152 +1021,32 @@ async function createMailMergeReminder(fullName, profileUrl) {
   await postReminder(reminderData, fullName);
 }
 
+// The actual click/poll/fill DOM automation lives in
+// @inkredabull/career-catalyst-linkedin-dom (components/linkedin-dom-kit),
+// loaded ahead of this file by manifest.json as a plain global
+// (window.CareerCatalystDOM) — the same implementation the
+// linkedin-automation CLI calls via its injected scripts. This wrapper
+// only maps its result/error codes onto this extension's existing
+// alert()-based UX.
+const CONNECT_ERROR_ALERTS = {
+  PENDING: '⚠️ Connection request already pending.',
+  CONNECTED: '✅ Already a 1st-degree connection — no invite needed.',
+  NO_BUTTON: '⚠️ Could not find "More actions" or "Connect" button on this profile.',
+  NO_MENU_ITEM: '⚠️ Could not find "Connect" in the overflow menu. Already connected?',
+};
+
 async function _doConnectWithNote(outreach, LOG) {
-  // Skip if already pending
-  const isPending = Array.from(document.querySelectorAll('button'))
-    .some(b => (b.innerText || '').trim().toLowerCase() === 'pending');
-  if (isPending) { LOG('Skipping — already pending'); alert('⚠️ Connection request already pending.'); return; }
-
-  // Scope to main profile topcard — walk up from h1 to find the Topcard ancestor,
-  // guaranteeing we target the profile being viewed rather than a sidebar card.
-  const getTopCard = () => {
-    const h1 = document.querySelector('h1');
-    if (h1) {
-      let node = h1.parentElement;
-      while (node && node !== document.body) {
-        const ck = node.getAttribute('componentkey') || '';
-        if (ck.endsWith('Topcard') || ck.includes('Topcard')) return node;
-        node = node.parentElement;
+  CareerCatalystDOM.connectWithNote(outreach, {
+    onLog: LOG,
+    onError: code => {
+      if (code === 'NO_TEXTAREA') {
+        alert(`Message built (${outreach.length} chars) but could not auto-insert. Check console.`);
+        return;
       }
-    }
-    return document.querySelector('[componentkey*="Topcard"]') || document;
-  };
-  const topCard = getTopCard();
-  LOG(`Top card: ${topCard === document ? 'NOT FOUND (fallback to document)' : 'found, componentkey="...' + (topCard.getAttribute('componentkey') || '').slice(-30) + '"'}`);
-
-  // Step 1: Direct Connect button scoped to top card
-  const directConnect = Array.from(topCard.querySelectorAll('button, a')).find(b => {
-    const label = (b.getAttribute('aria-label') || '').toLowerCase();
-    const text = (b.innerText || '').toLowerCase().replace(/[^a-z ]/g, '').trim();
-    return label.startsWith('invite ') || text === 'connect';
+      const text = CONNECT_ERROR_ALERTS[code];
+      if (text) alert(text);
+    },
   });
-
-  if (directConnect) {
-    LOG(`Direct Connect button found: "${(directConnect.getAttribute('aria-label') || directConnect.innerText || '').trim()}" — clicking`);
-    directConnect.click();
-    await new Promise(r => setTimeout(r, 3000));
-  } else {
-    LOG('No direct Connect button — searching for More/··· button');
-
-    // Step 2a: Find ··· More button scoped to top card — primary: stable SVG icon id
-    let moreBtn = null;
-    const overflowSvgs = topCard.querySelectorAll('svg[id="overflow-web-ios-small"]');
-    LOG(`overflow-web-ios-small SVGs found: ${overflowSvgs.length}`);
-    for (const svg of overflowSvgs) {
-      const btn = svg.closest('button');
-      if (btn) { moreBtn = btn; LOG('More button found via SVG id'); break; }
-    }
-    // Fallback: aria-label*="More actions" scoped to top card
-    if (!moreBtn) {
-      moreBtn = topCard.querySelector('button[aria-label*="More actions"]') ||
-                Array.from(topCard.querySelectorAll('button')).find(b => {
-                  const label = (b.getAttribute('aria-label') || '').trim().toLowerCase();
-                  const text = (b.innerText || '').trim();
-                  return label === 'more' || text === '...' || text === '…';
-                }) || null;
-      if (moreBtn) LOG(`More button found via fallback heuristic: aria-label="${moreBtn.getAttribute('aria-label') || ''}"`);
-    }
-
-    if (!moreBtn) {
-      LOG('ERROR: Could not find More actions or Connect button');
-      alert('⚠️ Could not find "More actions" or "Connect" button on this profile.');
-      return;
-    }
-
-    moreBtn.click();
-    LOG('More button clicked — waiting 2000ms for dropdown');
-    await new Promise(r => setTimeout(r, 2000));
-
-    // Step 2b: Find the Connect <a role="menuitem"> specifically — outer divs contain the same text
-    // so a broad element search finds the wrong ancestor. Target the anchor directly.
-    const conn = Array.from(document.querySelectorAll('a[role="menuitem"]')).find(el => {
-      const text = (el.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
-      const label = (el.getAttribute('aria-label') || '').toLowerCase();
-      const href = (el.getAttribute('href') || '').toLowerCase();
-      return text === 'connect' || label.includes('invite') || href.includes('invite');
-    });
-    LOG(`Connect <a> found: ${conn ? `href="${conn.getAttribute('href')}"` : 'NOT FOUND'}`);
-
-    if (!conn) {
-      alert('⚠️ Could not find "Connect" in the overflow menu. Already connected?');
-      return;
-    }
-    conn.click();
-  }
-
-  // Deep query: main document first, then known LinkedIn shadow hosts, then all shadow roots
-  const deepQ = sel => {
-    let el = document.querySelector(sel);
-    if (el) return el;
-    for (const id of ['interop-shadowdom', 'interop-outlet']) {
-      const host = document.querySelector(`[data-testid="${id}"]`) || document.getElementById(id);
-      if (host?.shadowRoot) { el = host.shadowRoot.querySelector(sel); if (el) return el; }
-    }
-    for (const host of document.querySelectorAll('*')) {
-      if (host.shadowRoot) { el = host.shadowRoot.querySelector(sel); if (el) return el; }
-    }
-    return null;
-  };
-  // "Add a note" may vary in aria-label — also find by button text across all roots
-  const findAddNote = () => {
-    let btn = deepQ('button[aria-label="Add a note"]') || deepQ('a[aria-label="Add a note"]');
-    if (btn) return btn;
-    const roots = [document, ...Array.from(document.querySelectorAll('*')).filter(h => h.shadowRoot).map(h => h.shadowRoot)];
-    for (const root of roots) {
-      btn = Array.from(root.querySelectorAll('button, a')).find(b =>
-        (b.innerText || b.textContent || '').trim().toLowerCase().includes('add a note')
-      );
-      if (btn) return btn;
-    }
-    return null;
-  };
-
-  // Step 3: Poll for "Add a note" button across all shadow roots (up to 10s)
-  LOG('Polling for "Add a note" button (up to 10s)');
-  let addNote = null;
-  const addNoteDeadline = Date.now() + 10000;
-  while (Date.now() < addNoteDeadline) {
-    addNote = findAddNote();
-    if (addNote) break;
-    await new Promise(r => setTimeout(r, 200));
-  }
-
-  if (addNote) {
-    LOG('"Add a note" button found — clicking');
-    addNote.click();
-    LOG('Polling for textarea (up to 5s)');
-    const taWaitDeadline = Date.now() + 5000;
-    while (Date.now() < taWaitDeadline) {
-      if (deepQ('textarea')) break;
-      await new Promise(r => setTimeout(r, 200));
-    }
-  } else {
-    LOG('"Add a note" not found after 10s — attempting to fill textarea directly');
-  }
-
-  // Step 4: Fill textarea via native setter (triggers React synthetic events)
-  const ta = deepQ('textarea');
-  LOG(`textarea: ${ta ? `FOUND (id="${ta.id || 'none'}")` : 'NOT FOUND'}`);
-  if (ta) {
-    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-    nativeSetter.call(ta, outreach);
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    ta.dispatchEvent(new Event('change', { bubbles: true }));
-    LOG('Textarea filled successfully');
-  } else {
-    LOG('ERROR: no textarea found in any shadow root or main document');
-    alert(`Message built (${outreach.length} chars) but could not auto-insert. Check console.`);
-  }
 }
 
 async function sendConnectionRequest() {

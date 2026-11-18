@@ -1,0 +1,202 @@
+/**
+ * Canonical LinkedIn-profile-page DOM helpers shared by the chrome-extension
+ * content script and the linkedin-automation CLI's injected scripts.
+ *
+ * Everything here runs inside a live LinkedIn tab (browser globals only —
+ * no Node APIs). Pure/stateless where possible so it's unit-testable with
+ * jsdom fixtures.
+ */
+
+export const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
+
+/** `innerText` is an HTMLElement-only property; this works for any Element (SVG included). */
+function textOf(el: Element): string {
+  return (el as HTMLElement).innerText || el.textContent || '';
+}
+
+/** Shadow-DOM-aware query: main document, then known LinkedIn shadow hosts, then every shadow root on the page. */
+export function deepQ(sel: string): Element | null {
+  let el = document.querySelector(sel);
+  if (el) return el;
+  for (const id of ['interop-shadowdom', 'interop-outlet']) {
+    const host = document.querySelector(`[data-testid="${id}"]`) || document.getElementById(id);
+    if (host?.shadowRoot) {
+      el = host.shadowRoot.querySelector(sel);
+      if (el) return el;
+    }
+  }
+  for (const host of document.querySelectorAll('*')) {
+    if (host.shadowRoot) {
+      el = host.shadowRoot.querySelector(sel);
+      if (el) return el;
+    }
+  }
+  return null;
+}
+
+/**
+ * "Add a note" has rendered as both a <button> and an <a> depending on
+ * LinkedIn's current A/B test — a fix here is the whole point of this
+ * package existing (see the connect-with-note.test.ts regression test).
+ */
+export function findAddNote(): Element | null {
+  let btn = deepQ('button[aria-label="Add a note"]') || deepQ('a[aria-label="Add a note"]');
+  if (btn) return btn;
+  const roots: (Document | ShadowRoot)[] = [
+    document,
+    ...Array.from(document.querySelectorAll('*'))
+      .filter((h): h is Element & { shadowRoot: ShadowRoot } => !!h.shadowRoot)
+      .map(h => h.shadowRoot),
+  ];
+  for (const root of roots) {
+    btn = Array.from(root.querySelectorAll('button, a')).find(b =>
+      textOf(b).trim().toLowerCase().includes('add a note')
+    ) ?? null;
+    if (btn) return btn;
+  }
+  return null;
+}
+
+/** Polls `fn` until it returns a truthy value or `timeoutMs` elapses. */
+export async function pollFor<T>(
+  fn: () => T | null | undefined,
+  timeoutMs: number,
+  intervalMs = 200
+): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = fn();
+    if (result) return result;
+    await sleep(intervalMs);
+  }
+  return null;
+}
+
+/** "1st"/"2nd"/"3rd" degree badge renders as a short span near the profile's <h1>. */
+export function getDegreeBadge(): string | null {
+  const h1 = document.querySelector('h1');
+  if (!h1) return null;
+  let node: Element | null = h1.parentElement;
+  let hops = 0;
+  while (node && node !== document.body && hops < 4) {
+    const span = Array.from(node.querySelectorAll('span')).find(s => {
+      const t = textOf(s).trim();
+      return t === '1st' || t === '2nd' || t === '3rd';
+    });
+    if (span) return textOf(span).trim();
+    node = node.parentElement;
+    hops++;
+  }
+  return null;
+}
+
+export function isPendingInvite(): boolean {
+  return Array.from(document.querySelectorAll('button')).some(
+    b => textOf(b).trim().toLowerCase() === 'pending'
+  );
+}
+
+export function isVisible(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+const RAIL_HEADINGS = ['more profiles for you', 'people you may know', 'people also viewed', 'similar profiles'];
+
+/**
+ * LinkedIn's hero/Topcard markup uses hashed CSS classes with no stable
+ * selector, and nesting depth between the profile <h1> and its action
+ * buttons varies by profile — a fixed ancestor-hop cap misses some layouts.
+ * So instead of positively scoping to "the hero region," this takes the
+ * opposite, negative-scoping approach: search the whole page, but exclude
+ * the suggestion rails ("More profiles for you", "People you may know",
+ * etc.) that render OTHER people's own Connect buttons on the same page.
+ * Those rails are identified by their (English-only — fine for now)
+ * heading text, which is far more stable than any class or component-key
+ * naming.
+ */
+export function findExcludedRegions(): Element[] {
+  const excludedRegions: Element[] = [];
+  for (const el of document.querySelectorAll('h2, h3, span, div')) {
+    const text = textOf(el).trim().toLowerCase();
+    if (!RAIL_HEADINGS.includes(text)) continue;
+    let node: Element | null = el.parentElement;
+    let hops = 0;
+    while (node && node !== document.body && hops < 6) {
+      if (node.tagName === 'ASIDE' || node.querySelectorAll('a[href*="/in/"]').length > 1) {
+        excludedRegions.push(node);
+        break;
+      }
+      node = node.parentElement;
+      hops++;
+    }
+  }
+  return excludedRegions;
+}
+
+export function makeScope(): { inScope: (el: Element) => boolean } {
+  const excludedRegions = findExcludedRegions();
+  const isExcluded = (el: Element) => excludedRegions.some(region => region.contains(el));
+  return { inScope: (el: Element) => isVisible(el) && !isExcluded(el) };
+}
+
+export function matchConnect(b: Element): boolean {
+  const label = (b.getAttribute('aria-label') || '').toLowerCase();
+  const text = textOf(b).toLowerCase().replace(/[^a-z ]/g, '').trim();
+  return label.startsWith('invite ') || text === 'connect';
+}
+
+export function matchMore(b: Element): boolean {
+  const label = (b.getAttribute('aria-label') || '').trim().toLowerCase();
+  const text = textOf(b).trim();
+  if (b.querySelector('svg[id="overflow-web-ios-small"]')) return true;
+  return label === 'more' || label.startsWith('more actions') || text === '...' || text === '…' || text === '•••';
+}
+
+/**
+ * LinkedIn's "More actions" dropdown has no stable role/class to target the
+ * "Connect" menu item either, so instead of guessing selectors this diffs
+ * the DOM before/after opening the menu and looks for whatever
+ * newly-appeared (or newly-visible) element's text is exactly "Connect" —
+ * still subject to the same rail exclusion. Markup-agnostic by design,
+ * since selector/role assumptions are exactly what breaks when LinkedIn
+ * reshuffles its markup.
+ */
+export function makeConnectMenuFinder(inScope: (el: Element) => boolean): () => Element | null {
+  const allEls = () => Array.from(document.querySelectorAll('*'));
+  const beforeEls = new Set(allEls());
+  const beforeVisible = new Set(allEls().filter(isVisible));
+
+  return function findConnectInMenu(): Element | null {
+    const candidates = allEls().filter(el => {
+      const isNew = !beforeEls.has(el);
+      const becameVisible = !beforeVisible.has(el) && isVisible(el);
+      if (!isNew && !becameVisible) return false;
+      if (!inScope(el)) return false;
+      const text = textOf(el)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z ]/g, '')
+        .trim();
+      if (text === 'connect') return true;
+      const label = (el.getAttribute('aria-label') || '').toLowerCase();
+      const href = (el.getAttribute('href') || '').toLowerCase();
+      return label.startsWith('connect') || label.includes('invite') || href.includes('invite');
+    });
+    if (!candidates.length) return null;
+    // Several nested ancestors of the item can all satisfy the text match
+    // (the row div, its text span, etc.) — the one with the fewest
+    // descendant elements is the tightest wrapper, closest to what a real
+    // click would land on.
+    candidates.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+    return candidates[0];
+  };
+}
+
+export function fillTextarea(ta: HTMLTextAreaElement, value: string): void {
+  const nativeSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  nativeSetter.call(ta, value);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.dispatchEvent(new Event('change', { bubbles: true }));
+}

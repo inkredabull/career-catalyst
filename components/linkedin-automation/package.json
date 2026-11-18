@@ -19,7 +19,8 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@inkredabull/career-catalyst-core": "*"
+    "@inkredabull/career-catalyst-core": "*",
+    "@inkredabull/career-catalyst-linkedin-dom": "*"
   },
   "devDependencies": {
     "@types/node": "^24.7.0",

@@ -4,7 +4,7 @@
   "description": "Chrome extension for job application assistance and CV-aware responses",
   "main": "extension/background.js",
   "scripts": {
-    "build": "echo 'Extension build - copy files to Chrome'",
+    "build": "npm --prefix ../linkedin-dom-kit run build && echo 'Extension build - copy files to Chrome'",
     "lint": "eslint extension --ext .js"
   },
   "keywords": [

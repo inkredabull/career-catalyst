@@ -1,0 +1,115 @@
+import {
+  deepQ,
+  fillTextarea,
+  findAddNote,
+  getDegreeBadge,
+  isPendingInvite,
+  makeConnectMenuFinder,
+  makeScope,
+  matchConnect,
+  matchMore,
+  pollFor,
+  sleep,
+} from './primitives.js';
+
+export type ConnectResult = 'CONNECTED' | 'PENDING' | 'STARTED' | 'NO_BUTTON' | 'NO_MENU_ITEM' | 'NO_TEXTAREA';
+
+export interface ConnectHooks {
+  onLog?: (msg: string) => void;
+  /** Fired for a non-fatal-but-notable outcome the caller may want to surface (e.g. an alert()). */
+  onError?: (code: ConnectResult) => void;
+}
+
+/**
+ * Finds the Connect button (direct, or via the "More actions" dropdown),
+ * clicks it, waits for the invitation modal, clicks "Add a note", and
+ * fills the textarea with `message`.
+ *
+ * Bails early with 'CONNECTED' if the profile is already a 1st-degree
+ * connection, or 'PENDING' if an invite is already pending — no point
+ * sending another invite to someone you can already message, or re-sending
+ * one that's already out.
+ *
+ * Deliberately NOT an `async function`: callers that inject this as a
+ * fire-and-forget script (AppleScript's "execute javascript" does not
+ * await a returned Promise) need the string value itself, synchronously —
+ * wrapping this in `async` would silently turn every return into an
+ * unawaited Promise and break that contract. Returns 'STARTED' the moment
+ * the async click/poll/fill sequence is under way; callers that need the
+ * final outcome should rely on `onError`/`onLog`, not the return value,
+ * since that sequence keeps running after this returns.
+ */
+export function connectWithNote(message: string, hooks: ConnectHooks = {}): ConnectResult {
+  const LOG = (msg: string) => hooks.onLog?.(msg);
+  LOG('Connect flow started. Message: ' + message.slice(0, 40) + '…');
+
+  const degreeBadge = getDegreeBadge();
+  if (degreeBadge === '1st') {
+    LOG('Skipping — already a 1st-degree connection');
+    hooks.onError?.('CONNECTED');
+    return 'CONNECTED';
+  }
+
+  if (isPendingInvite()) {
+    LOG('Skipping — already pending');
+    hooks.onError?.('PENDING');
+    return 'PENDING';
+  }
+
+  // Kick off the click/poll/fill sequence without awaiting it so this
+  // function can return 'STARTED' immediately — matches the contract
+  // expected by callers that inject this as a fire-and-forget script.
+  void runConnectSequence(message, hooks);
+
+  return 'STARTED';
+}
+
+async function runConnectSequence(message: string, hooks: ConnectHooks): Promise<void> {
+  const LOG = (msg: string) => hooks.onLog?.(msg);
+  const { inScope } = makeScope();
+
+  const directConnect = Array.from(document.querySelectorAll('button, a')).find(
+    b => inScope(b) && matchConnect(b)
+  );
+
+  if (directConnect) {
+    (directConnect as HTMLElement).click();
+    await sleep(3000);
+  } else {
+    const moreBtn = Array.from(document.querySelectorAll('button')).find(b => inScope(b) && matchMore(b));
+    if (!moreBtn) {
+      LOG('ERROR: no Connect or More button found');
+      hooks.onError?.('NO_BUTTON');
+      return;
+    }
+
+    const findConnectInMenu = makeConnectMenuFinder(inScope);
+    (moreBtn as HTMLElement).click();
+
+    LOG('Polling for the More dropdown to open (up to 5s)');
+    const conn = await pollFor(findConnectInMenu, 5000);
+    if (!conn) {
+      LOG('ERROR: Connect not found in dropdown');
+      hooks.onError?.('NO_MENU_ITEM');
+      return;
+    }
+    (conn as HTMLElement).click();
+    await sleep(1000);
+  }
+
+  LOG('Polling for "Add a note" (up to 10s)');
+  const addNote = await pollFor(findAddNote, 10000);
+  if (addNote) {
+    (addNote as HTMLElement).click();
+    await pollFor(() => deepQ('textarea'), 5000);
+  }
+
+  const ta = deepQ('textarea') as HTMLTextAreaElement | null;
+  if (ta) {
+    fillTextarea(ta, message);
+    LOG('Textarea filled');
+  } else {
+    LOG('ERROR: no textarea — modal may not have opened');
+    hooks.onError?.('NO_TEXTAREA');
+  }
+}
