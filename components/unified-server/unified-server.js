@@ -2228,36 +2228,73 @@ app.listen(PORT, () => {
 
   // Start ngrok tunnel if NGROK_AUTHTOKEN is present
   if (process.env.NGROK_AUTHTOKEN) {
-    ngrok.forward({
-      addr: PORT,
-      authtoken: process.env.NGROK_AUTHTOKEN,
-      // A static/reserved domain (free on ngrok's own plan) means the tunnel URL never changes
-      // across restarts, so NGROK_TUNNEL_URL never goes stale — no more rebuilding/redeploying
-      // mail-merge (or updating the alerts component's Vercel env var) after every restart.
-      // Falls back to a fresh random subdomain each time if unset, same as before.
-      ...(process.env.NGROK_STATIC_DOMAIN ? { domain: process.env.NGROK_STATIC_DOMAIN } : {}),
-    })
-      .then((listener) => {
-        const url = listener.url();
-        console.log(`🚇 ngrok tunnel: ${url}`);
-        // Patch NGROK_TUNNEL_URL in .env so other tools pick it up
-        const envPath = path.resolve(__dirname, '..', '..', '.env');
-        try {
-          let content = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
-          const line = `NGROK_TUNNEL_URL=${url}`;
-          const re = /^NGROK_TUNNEL_URL=.*$/m;
-          content = re.test(content) ? content.replace(re, line) : content.trimEnd() + '\n' + line + '\n';
-          fs.writeFileSync(envPath, content);
-          console.log('   NGROK_TUNNEL_URL written to .env');
-        } catch (e) {
-          console.warn('   Could not write NGROK_TUNNEL_URL to .env:', e.message);
-        }
-        // Store listener reference for graceful teardown
-        process._ngrokListener = listener;
+    // Prints the native agent's own internal log stream (connection attempts, auth handshake,
+    // reconnect/backoff) — our own before/after logs below only bracket the call, they can't see
+    // what the agent is actually doing while forward() is pending. Off by default (it's chatty —
+    // heartbeats alone log continuously for as long as the tunnel stays open); set NGROK_LOG_LEVEL
+    // to ERROR/WARN/INFO/DEBUG/TRACE to turn it back on next time something needs diagnosing.
+    if (process.env.NGROK_LOG_LEVEL) {
+      try {
+        ngrok.consoleLog(process.env.NGROK_LOG_LEVEL);
+        console.log(`🚇 ngrok native logging enabled at level ${process.env.NGROK_LOG_LEVEL}`);
+      } catch (e) {
+        console.warn('⚠️  ngrok.consoleLog() failed to register:', e.message);
+      }
+    }
+
+    console.log(
+      `🚇 Starting ngrok tunnel… (authtoken: ${process.env.NGROK_AUTHTOKEN.length} chars, `
+      + `static domain: ${process.env.NGROK_STATIC_DOMAIN || '(none — random subdomain)'})`
+    );
+    const forwardStart = Date.now();
+    // Heartbeat so a genuine hang is visible as elapsed time ticking up, rather than total
+    // silence that's indistinguishable from "still working, just slow."
+    const heartbeat = setInterval(() => {
+      console.log(`🚇 ... still waiting on ngrok.forward() after ${Math.round((Date.now() - forwardStart) / 1000)}s`);
+    }, 5000);
+    const stopHeartbeat = () => clearInterval(heartbeat);
+
+    try {
+      ngrok.forward({
+        addr: PORT,
+        authtoken: process.env.NGROK_AUTHTOKEN,
+        // A static/reserved domain (free on ngrok's own plan) means the tunnel URL never changes
+        // across restarts, so NGROK_TUNNEL_URL never goes stale — no more rebuilding/redeploying
+        // mail-merge (or updating the alerts component's Vercel env var) after every restart.
+        // Falls back to a fresh random subdomain each time if unset, same as before.
+        ...(process.env.NGROK_STATIC_DOMAIN ? { domain: process.env.NGROK_STATIC_DOMAIN } : {}),
       })
-      .catch((err) => {
-        console.warn('⚠️  ngrok tunnel failed:', err.message);
-      });
+        .then((listener) => {
+          stopHeartbeat();
+          const url = listener.url();
+          console.log(`🚇 ngrok tunnel: ${url} — ${Date.now() - forwardStart}ms`);
+          // Patch NGROK_TUNNEL_URL in .env so other tools pick it up
+          const envPath = path.resolve(__dirname, '..', '..', '.env');
+          try {
+            let content = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
+            const line = `NGROK_TUNNEL_URL=${url}`;
+            const re = /^NGROK_TUNNEL_URL=.*$/m;
+            content = re.test(content) ? content.replace(re, line) : content.trimEnd() + '\n' + line + '\n';
+            fs.writeFileSync(envPath, content);
+            console.log('   NGROK_TUNNEL_URL written to .env');
+          } catch (e) {
+            console.warn('   Could not write NGROK_TUNNEL_URL to .env:', e.message);
+          }
+          // Store listener reference for graceful teardown
+          process._ngrokListener = listener;
+        })
+        .catch((err) => {
+          stopHeartbeat();
+          console.warn(`⚠️  ngrok tunnel failed after ${Date.now() - forwardStart}ms:`, err.message);
+        });
+    } catch (err) {
+      stopHeartbeat();
+      // ngrok.forward() can throw synchronously (e.g. a native-binding validation error) rather
+      // than rejecting its promise — without this, that kind of failure produces zero output.
+      console.warn('⚠️  ngrok.forward() threw synchronously:', err.message);
+    }
+  } else {
+    console.log('🚇 Skipping ngrok tunnel — NGROK_AUTHTOKEN not set');
   }
 });
 

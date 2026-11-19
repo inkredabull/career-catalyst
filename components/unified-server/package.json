@@ -32,7 +32,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.55.0",
     "@inkredabull/career-catalyst-sms-bridge": "*",
-    "@ngrok/ngrok": "^1.7.0",
+    "@ngrok/ngrok": "^1.8.0",
     "playwright": "^1.48.0",
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.5",
