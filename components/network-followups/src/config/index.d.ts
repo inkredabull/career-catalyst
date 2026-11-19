@@ -46,7 +46,7 @@ export declare const DAYS: {
 /** Maximum number of re-invite attempts after initial withdrawal */
 export declare const MAX_ATTEMPTS = 2;
 /** Claude model to use for variant generation */
-export declare const CLAUDE_MODEL = "claude-sonnet-4-5-20250929";
+export declare const CLAUDE_MODEL: string;
 /** Column header labels (order must match COL indices) */
 export declare const HEADERS: string[];
 //# sourceMappingURL=index.d.ts.map
