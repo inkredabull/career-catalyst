@@ -1588,7 +1588,7 @@ app.get('/connect', async (req, res) => {
         dueDate: today,
         dueTime: '12:00',
         listName: '2. Build with purpose',
-        tags: ['KR-Get-a-new-job'],
+        tags: ['KR-Generate-leads'],
         url: profileUrl
       });
       console.log(`[connect] Outreach reminder created for ${displayName}`);

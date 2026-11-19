@@ -1015,7 +1015,7 @@ async function createMailMergeReminder(fullName, profileUrl) {
     dueDate: today,
     dueTime: '12:00',
     listName: '2. Build with purpose',
-    tags: ['KR-Get-a-new-job'],
+    tags: ['KR-Generate-leads'],
     url: MAIL_MERGE_SHEET_URL
   };
   await postReminder(reminderData, fullName);
