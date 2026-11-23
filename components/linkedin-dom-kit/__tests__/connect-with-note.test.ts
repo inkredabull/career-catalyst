@@ -60,6 +60,33 @@ describe('connectWithNote', () => {
     expect(ta?.value).toBe('Great to meet you!');
   });
 
+  it('fills the modal\'s own textarea, not an unrelated one already on the page', async () => {
+    document.body.innerHTML = `
+      <textarea id="unrelated-comment-box"></textarea>
+      <h1>Jane Doe</h1>
+      <button aria-label="Invite Jane Doe to connect">Connect</button>
+    `;
+    const connectBtn = document.querySelector('button[aria-label="Invite Jane Doe to connect"]')!;
+    connectBtn.addEventListener('click', () => {
+      // Simulate LinkedIn's invitation modal appearing with the note textarea already visible —
+      // no separate "Add a note" click needed, as some of LinkedIn's own flows behave.
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div role="dialog"><textarea id="note-textarea"></textarea></div>'
+      );
+    });
+
+    const result = connectWithNote('Great to meet you!');
+    expect(result).toBe('STARTED');
+
+    await vi.advanceTimersByTimeAsync(15000);
+
+    const unrelated = document.getElementById('unrelated-comment-box') as HTMLTextAreaElement;
+    const modalTextarea = document.getElementById('note-textarea') as HTMLTextAreaElement;
+    expect(unrelated.value).toBe('');
+    expect(modalTextarea.value).toBe('Great to meet you!');
+  });
+
   it('reports NO_BUTTON via onError when neither Connect nor More can be found', async () => {
     document.body.innerHTML = `<h1>Jane Doe</h1>`;
     const onError = vi.fn();

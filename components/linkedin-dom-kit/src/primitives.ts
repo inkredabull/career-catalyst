@@ -14,9 +14,17 @@ function textOf(el: Element): string {
   return (el as HTMLElement).innerText || el.textContent || '';
 }
 
-/** Shadow-DOM-aware query: main document, then known LinkedIn shadow hosts, then every shadow root on the page. */
-export function deepQ(sel: string): Element | null {
-  let el = document.querySelector(sel);
+/**
+ * Shadow-DOM-aware query, scoped to `root` (defaults to the whole document).
+ * Scoping matters: a LinkedIn profile page can have other, unrelated
+ * `<textarea>`s already in the DOM (hidden comment boxes, chat widgets)
+ * before the invite-note modal even opens — an unscoped search can silently
+ * fill the wrong one and report success. Checks `root` first, then the two
+ * known LinkedIn shadow hosts (document-level, since modals aren't nested
+ * inside them), then every shadow root under `root`.
+ */
+export function deepQ(sel: string, root: ParentNode = document): Element | null {
+  let el = root.querySelector(sel);
   if (el) return el;
   for (const id of ['interop-shadowdom', 'interop-outlet']) {
     const host = document.querySelector(`[data-testid="${id}"]`) || document.getElementById(id);
@@ -25,7 +33,7 @@ export function deepQ(sel: string): Element | null {
       if (el) return el;
     }
   }
-  for (const host of document.querySelectorAll('*')) {
+  for (const host of root.querySelectorAll('*')) {
     if (host.shadowRoot) {
       el = host.shadowRoot.querySelector(sel);
       if (el) return el;
@@ -35,16 +43,28 @@ export function deepQ(sel: string): Element | null {
 }
 
 /**
+ * LinkedIn's invite-note modal (like most of its other modals) renders with
+ * role="dialog". Finding the active one lets callers scope a textarea/button
+ * search to it instead of the whole document — see `deepQ`'s doc comment for
+ * why that scoping matters. Falls back to `document` if no dialog is open,
+ * which preserves prior (document-wide) behavior exactly.
+ */
+export function findActiveDialogScope(): ParentNode {
+  const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible);
+  return dialogs[dialogs.length - 1] ?? document;
+}
+
+/**
  * "Add a note" has rendered as both a <button> and an <a> depending on
  * LinkedIn's current A/B test — a fix here is the whole point of this
  * package existing (see the connect-with-note.test.ts regression test).
  */
-export function findAddNote(): Element | null {
-  let btn = deepQ('button[aria-label="Add a note"]') || deepQ('a[aria-label="Add a note"]');
+export function findAddNote(scope: ParentNode = document): Element | null {
+  let btn = deepQ('button[aria-label="Add a note"]', scope) || deepQ('a[aria-label="Add a note"]', scope);
   if (btn) return btn;
-  const roots: (Document | ShadowRoot)[] = [
-    document,
-    ...Array.from(document.querySelectorAll('*'))
+  const roots: (ParentNode | ShadowRoot)[] = [
+    scope,
+    ...Array.from(scope.querySelectorAll('*'))
       .filter((h): h is Element & { shadowRoot: ShadowRoot } => !!h.shadowRoot)
       .map(h => h.shadowRoot),
   ];

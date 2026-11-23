@@ -1,6 +1,7 @@
 import {
   deepQ,
   fillTextarea,
+  findActiveDialogScope,
   findAddNote,
   getDegreeBadge,
   isPendingInvite,
@@ -98,13 +99,20 @@ async function runConnectSequence(message: string, hooks: ConnectHooks): Promise
   }
 
   LOG('Polling for "Add a note" (up to 10s)');
-  const addNote = await pollFor(findAddNote, 10000);
+  // Scope to the modal that just opened, not the whole page — a profile page can already have
+  // other, unrelated <textarea>s in the DOM (hidden comment boxes, chat widgets) before this
+  // modal appears, and an unscoped search can silently fill the wrong one and report success.
+  const dialogScope = await pollFor(() => {
+    const scope = findActiveDialogScope();
+    return scope !== document ? scope : null;
+  }, 5000) ?? findActiveDialogScope();
+  const addNote = await pollFor(() => findAddNote(dialogScope), 10000);
   if (addNote) {
     (addNote as HTMLElement).click();
-    await pollFor(() => deepQ('textarea'), 5000);
+    await pollFor(() => deepQ('textarea', dialogScope), 5000);
   }
 
-  const ta = deepQ('textarea') as HTMLTextAreaElement | null;
+  const ta = deepQ('textarea', dialogScope) as HTMLTextAreaElement | null;
   if (ta) {
     fillTextarea(ta, message);
     LOG('Textarea filled');

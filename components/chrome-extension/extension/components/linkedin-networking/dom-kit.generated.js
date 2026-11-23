@@ -28,6 +28,7 @@ var CareerCatalystDOM = (() => {
     connectWithNote: () => connectWithNote,
     deepQ: () => deepQ,
     fillTextarea: () => fillTextarea,
+    findActiveDialogScope: () => findActiveDialogScope,
     findAddNote: () => findAddNote,
     findExcludedRegions: () => findExcludedRegions,
     getDegreeBadge: () => getDegreeBadge,
@@ -46,8 +47,8 @@ var CareerCatalystDOM = (() => {
   function textOf(el) {
     return el.innerText || el.textContent || "";
   }
-  function deepQ(sel) {
-    let el = document.querySelector(sel);
+  function deepQ(sel, root = document) {
+    let el = root.querySelector(sel);
     if (el) return el;
     for (const id of ["interop-shadowdom", "interop-outlet"]) {
       const host = document.querySelector(`[data-testid="${id}"]`) || document.getElementById(id);
@@ -56,7 +57,7 @@ var CareerCatalystDOM = (() => {
         if (el) return el;
       }
     }
-    for (const host of document.querySelectorAll("*")) {
+    for (const host of root.querySelectorAll("*")) {
       if (host.shadowRoot) {
         el = host.shadowRoot.querySelector(sel);
         if (el) return el;
@@ -64,12 +65,16 @@ var CareerCatalystDOM = (() => {
     }
     return null;
   }
-  function findAddNote() {
-    let btn = deepQ('button[aria-label="Add a note"]') || deepQ('a[aria-label="Add a note"]');
+  function findActiveDialogScope() {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible);
+    return dialogs[dialogs.length - 1] ?? document;
+  }
+  function findAddNote(scope = document) {
+    let btn = deepQ('button[aria-label="Add a note"]', scope) || deepQ('a[aria-label="Add a note"]', scope);
     if (btn) return btn;
     const roots = [
-      document,
-      ...Array.from(document.querySelectorAll("*")).filter((h) => !!h.shadowRoot).map((h) => h.shadowRoot)
+      scope,
+      ...Array.from(scope.querySelectorAll("*")).filter((h) => !!h.shadowRoot).map((h) => h.shadowRoot)
     ];
     for (const root of roots) {
       btn = Array.from(root.querySelectorAll("button, a")).find(
@@ -223,12 +228,16 @@ var CareerCatalystDOM = (() => {
       await sleep(1e3);
     }
     LOG('Polling for "Add a note" (up to 10s)');
-    const addNote = await pollFor(findAddNote, 1e4);
+    const dialogScope = await pollFor(() => {
+      const scope = findActiveDialogScope();
+      return scope !== document ? scope : null;
+    }, 5e3) ?? findActiveDialogScope();
+    const addNote = await pollFor(() => findAddNote(dialogScope), 1e4);
     if (addNote) {
       addNote.click();
-      await pollFor(() => deepQ("textarea"), 5e3);
+      await pollFor(() => deepQ("textarea", dialogScope), 5e3);
     }
-    const ta = deepQ("textarea");
+    const ta = deepQ("textarea", dialogScope);
     if (ta) {
       fillTextarea(ta, message);
       LOG("Textarea filled");
