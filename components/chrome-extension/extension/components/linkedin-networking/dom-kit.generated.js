@@ -27,9 +27,11 @@ var CareerCatalystDOM = (() => {
   __export(browser_entry_exports, {
     connectWithNote: () => connectWithNote,
     deepQ: () => deepQ,
+    fillNoteInput: () => fillNoteInput,
     fillTextarea: () => fillTextarea,
     findAddNote: () => findAddNote,
     findExcludedRegions: () => findExcludedRegions,
+    findNoteInput: () => findNoteInput,
     getDegreeBadge: () => getDegreeBadge,
     isPendingInvite: () => isPendingInvite,
     isVisible: () => isVisible,
@@ -65,14 +67,39 @@ var CareerCatalystDOM = (() => {
     }
     return null;
   }
+  var DIALOG_SELECTOR = 'dialog, [role="dialog"], [role="alertdialog"], [data-testid="dialog"]';
   function makeDialogScopeFinder() {
-    const preExisting = new Set(document.querySelectorAll('[role="dialog"]'));
+    const preExisting = new Set(document.querySelectorAll(DIALOG_SELECTOR));
     return function findDialogScope() {
-      const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(
+      const dialogs = Array.from(document.querySelectorAll(DIALOG_SELECTOR)).filter(
         (d) => isVisible(d) && !preExisting.has(d)
       );
       return dialogs[dialogs.length - 1] ?? document;
     };
+  }
+  function findNoteInput(scope = document) {
+    return deepQ("textarea", scope) || deepQ('[contenteditable="true"][role="textbox"]', scope) || deepQ('[contenteditable="true"]', scope);
+  }
+  function fillContentEditable(el, value) {
+    el.focus();
+    try {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", value);
+      const pasted = el.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })
+      );
+      if (pasted) return;
+    } catch {
+    }
+    el.textContent = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function fillNoteInput(el, value) {
+    if (el instanceof HTMLTextAreaElement) {
+      fillTextarea(el, value);
+    } else {
+      fillContentEditable(el, value);
+    }
   }
   function findAddNote(scope = document) {
     let btn = deepQ('button[aria-label="Add a note"]', scope) || deepQ('a[aria-label="Add a note"]', scope);
@@ -237,18 +264,15 @@ var CareerCatalystDOM = (() => {
     const addNote = await pollFor(() => findAddNote(findDialogScope()), 1e4);
     if (addNote) {
       addNote.click();
-      await pollFor(() => deepQ("textarea", findDialogScope()), 5e3);
+      await pollFor(() => findNoteInput(findDialogScope()), 5e3);
     }
-    LOG("Polling for the textarea itself (up to 8s)");
-    const ta = await pollFor(
-      () => deepQ("textarea", findDialogScope()),
-      8e3
-    );
-    if (ta) {
-      fillTextarea(ta, message);
-      LOG("Textarea filled");
+    LOG("Polling for the note input itself (up to 8s)");
+    const input = await pollFor(() => findNoteInput(findDialogScope()), 8e3);
+    if (input) {
+      fillNoteInput(input, message);
+      LOG("Note input filled");
     } else {
-      LOG("ERROR: no textarea \u2014 modal may not have opened");
+      LOG("ERROR: no note input \u2014 modal may not have opened");
       hooks.onError?.("NO_TEXTAREA");
     }
   }

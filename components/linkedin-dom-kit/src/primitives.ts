@@ -43,25 +43,78 @@ export function deepQ(sel: string, root: ParentNode = document): Element | null 
 }
 
 /**
- * LinkedIn's invite-note modal (like most of its other modals) renders with
- * role="dialog" — but so can other, unrelated UI already open on the page
- * (e.g. a persistent messaging overlay), and simply picking "whichever
- * [role=dialog] is last in the document" can land on one of those instead.
- * Call this once, before clicking anything, to snapshot what's already
- * open; the returned finder then only ever considers dialogs that didn't
- * exist at that point — the same before/after diffing `makeConnectMenuFinder`
- * already uses for the "More" dropdown, applied here to the note modal.
- * Falls back to `document` if no new dialog has appeared, which preserves
- * plain document-wide search exactly.
+ * LinkedIn's invite-note modal has rendered as a `<div role="dialog">`, but
+ * also (per a live DOM capture) as a native `<dialog data-testid="dialog">`
+ * with no `role` attribute at all — so this has to match on whichever of
+ * those markers is present, not just role. Other, unrelated UI already open
+ * on the page (e.g. a persistent messaging overlay) can also carry one of
+ * these markers, and simply picking "whichever match is last in the
+ * document" can land on one of those instead. Call this once, before
+ * clicking anything, to snapshot what's already open; the returned finder
+ * then only ever considers dialogs that didn't exist at that point — the
+ * same before/after diffing `makeConnectMenuFinder` already uses for the
+ * "More" dropdown, applied here to the note modal. Falls back to `document`
+ * if no new dialog has appeared, which preserves plain document-wide search.
  */
+const DIALOG_SELECTOR = 'dialog, [role="dialog"], [role="alertdialog"], [data-testid="dialog"]';
+
 export function makeDialogScopeFinder(): () => ParentNode {
-  const preExisting = new Set(document.querySelectorAll('[role="dialog"]'));
+  const preExisting = new Set(document.querySelectorAll(DIALOG_SELECTOR));
   return function findDialogScope(): ParentNode {
-    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(
+    const dialogs = Array.from(document.querySelectorAll(DIALOG_SELECTOR)).filter(
       d => isVisible(d) && !preExisting.has(d)
     );
     return dialogs[dialogs.length - 1] ?? document;
   };
+}
+
+/**
+ * The note field itself isn't always a `<textarea>` — LinkedIn's invite-note
+ * modal has also rendered it as a contenteditable ProseMirror/tiptap rich-text
+ * editor (`<div contenteditable="true" role="textbox">`), which has no
+ * `<textarea>` anywhere in its markup. Checks for a real textarea first
+ * since that's simpler to fill, then falls back to the contenteditable case.
+ */
+export function findNoteInput(scope: ParentNode = document): HTMLElement | null {
+  return (deepQ('textarea', scope) ||
+    deepQ('[contenteditable="true"][role="textbox"]', scope) ||
+    deepQ('[contenteditable="true"]', scope)) as HTMLElement | null;
+}
+
+/**
+ * Fills a contenteditable rich-text editor (e.g. ProseMirror/tiptap) by
+ * simulating a paste. These editors manage their own internal document model
+ * and intercept native events to update it — directly setting `textContent`
+ * or `innerHTML` only changes the rendered DOM, not that internal model, so
+ * it desyncs the moment the editor next re-renders (e.g. on blur or further
+ * input) and the inserted text can silently vanish. Dispatching a real
+ * `paste` event lets the editor's own paste handler do the insertion the way
+ * it would for a real user paste. Falls back to a direct textContent/input-event
+ * write for environments without full Clipboard/DataTransfer support (e.g. jsdom).
+ */
+function fillContentEditable(el: HTMLElement, value: string): void {
+  el.focus();
+  try {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', value);
+    const pasted = el.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+    );
+    if (pasted) return; // not cancelled/preventDefault'd — assume the editor handled it
+  } catch {
+    // DataTransfer/ClipboardEvent unavailable (e.g. jsdom) — fall through.
+  }
+  el.textContent = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** Fills whatever `findNoteInput` returned — a real `<textarea>` or a contenteditable editor. */
+export function fillNoteInput(el: HTMLElement, value: string): void {
+  if (el instanceof HTMLTextAreaElement) {
+    fillTextarea(el, value);
+  } else {
+    fillContentEditable(el, value);
+  }
 }
 
 /**

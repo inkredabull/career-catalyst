@@ -176,6 +176,35 @@ describe('connectWithNote', () => {
     expect(modalTextarea?.value).toBe('Great to meet you!');
   });
 
+  it('fills a contenteditable rich-text note editor inside a native <dialog> (no role attribute, no <textarea>)', async () => {
+    // Mirrors a live LinkedIn DOM capture: the invite modal is a native
+    // <dialog data-testid="dialog"> with no role attribute at all, and the
+    // note field is a ProseMirror/tiptap contenteditable div, not a
+    // <textarea> — both the old role="dialog" scoping and the old
+    // deepQ('textarea', ...) lookup would silently find nothing here.
+    document.body.innerHTML = `
+      <h1>Jane Doe</h1>
+      <button aria-label="Invite Jane Doe to connect">Connect</button>
+    `;
+    const connectBtn = document.querySelector('button[aria-label="Invite Jane Doe to connect"]')!;
+    connectBtn.addEventListener('click', () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        `<dialog data-testid="dialog" open>
+           <div contenteditable="true" role="textbox" id="note-editor"></div>
+         </dialog>`
+      );
+    });
+
+    const result = connectWithNote('Great to meet you!');
+    expect(result).toBe('STARTED');
+
+    await vi.advanceTimersByTimeAsync(25000);
+
+    const editor = document.getElementById('note-editor')!;
+    expect(editor.textContent).toBe('Great to meet you!');
+  });
+
   it('reports NO_BUTTON via onError when neither Connect nor More can be found', async () => {
     document.body.innerHTML = `<h1>Jane Doe</h1>`;
     const onError = vi.fn();

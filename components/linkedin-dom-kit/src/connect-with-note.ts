@@ -1,7 +1,7 @@
 import {
-  deepQ,
-  fillTextarea,
+  fillNoteInput,
   findAddNote,
+  findNoteInput,
   getDegreeBadge,
   isPendingInvite,
   makeConnectMenuFinder,
@@ -114,25 +114,22 @@ async function runConnectSequence(message: string, hooks: ConnectHooks): Promise
   const addNote = await pollFor(() => findAddNote(findDialogScope()), 10000);
   if (addNote) {
     (addNote as HTMLElement).click();
-    await pollFor(() => deepQ('textarea', findDialogScope()), 5000);
+    await pollFor(() => findNoteInput(findDialogScope()), 5000);
   }
 
   // A single one-shot lookup here was too brittle: on flows where the note
   // box is already expanded in the invite modal (no separate "Add a note"
   // button ever appears, so the poll above always exhausts its full 10s),
-  // LinkedIn can still be slow enough to not have rendered the textarea the
-  // instant that poll gives up — this gives it another window to show up
-  // rather than failing on a single mistimed check.
-  LOG('Polling for the textarea itself (up to 8s)');
-  const ta = (await pollFor(
-    () => deepQ('textarea', findDialogScope()),
-    8000
-  )) as HTMLTextAreaElement | null;
-  if (ta) {
-    fillTextarea(ta, message);
-    LOG('Textarea filled');
+  // LinkedIn can still be slow enough to not have rendered the note input
+  // the instant that poll gives up — this gives it another window to show
+  // up rather than failing on a single mistimed check.
+  LOG('Polling for the note input itself (up to 8s)');
+  const input = await pollFor(() => findNoteInput(findDialogScope()), 8000);
+  if (input) {
+    fillNoteInput(input, message);
+    LOG('Note input filled');
   } else {
-    LOG('ERROR: no textarea — modal may not have opened');
+    LOG('ERROR: no note input — modal may not have opened');
     hooks.onError?.('NO_TEXTAREA');
   }
 }
