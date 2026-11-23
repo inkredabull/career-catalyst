@@ -28,13 +28,13 @@ var CareerCatalystDOM = (() => {
     connectWithNote: () => connectWithNote,
     deepQ: () => deepQ,
     fillTextarea: () => fillTextarea,
-    findActiveDialogScope: () => findActiveDialogScope,
     findAddNote: () => findAddNote,
     findExcludedRegions: () => findExcludedRegions,
     getDegreeBadge: () => getDegreeBadge,
     isPendingInvite: () => isPendingInvite,
     isVisible: () => isVisible,
     makeConnectMenuFinder: () => makeConnectMenuFinder,
+    makeDialogScopeFinder: () => makeDialogScopeFinder,
     makeScope: () => makeScope,
     matchConnect: () => matchConnect,
     matchMore: () => matchMore,
@@ -65,9 +65,14 @@ var CareerCatalystDOM = (() => {
     }
     return null;
   }
-  function findActiveDialogScope() {
-    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible);
-    return dialogs[dialogs.length - 1] ?? document;
+  function makeDialogScopeFinder() {
+    const preExisting = new Set(document.querySelectorAll('[role="dialog"]'));
+    return function findDialogScope() {
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(
+        (d) => isVisible(d) && !preExisting.has(d)
+      );
+      return dialogs[dialogs.length - 1] ?? document;
+    };
   }
   function findAddNote(scope = document) {
     let btn = deepQ('button[aria-label="Add a note"]', scope) || deepQ('a[aria-label="Add a note"]', scope);
@@ -202,6 +207,7 @@ var CareerCatalystDOM = (() => {
   async function runConnectSequence(message, hooks) {
     const LOG = (msg) => hooks.onLog?.(msg);
     const { inScope } = makeScope();
+    const findDialogScope = makeDialogScopeFinder();
     const directConnect = Array.from(document.querySelectorAll("button, a")).find(
       (b) => inScope(b) && matchConnect(b)
     );
@@ -228,12 +234,12 @@ var CareerCatalystDOM = (() => {
       await sleep(1e3);
     }
     LOG('Polling for "Add a note" (up to 10s)');
-    const addNote = await pollFor(() => findAddNote(findActiveDialogScope()), 1e4);
+    const addNote = await pollFor(() => findAddNote(findDialogScope()), 1e4);
     if (addNote) {
       addNote.click();
-      await pollFor(() => deepQ("textarea", findActiveDialogScope()), 5e3);
+      await pollFor(() => deepQ("textarea", findDialogScope()), 5e3);
     }
-    const ta = deepQ("textarea", findActiveDialogScope());
+    const ta = deepQ("textarea", findDialogScope());
     if (ta) {
       fillTextarea(ta, message);
       LOG("Textarea filled");

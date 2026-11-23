@@ -1,11 +1,11 @@
 import {
   deepQ,
   fillTextarea,
-  findActiveDialogScope,
   findAddNote,
   getDegreeBadge,
   isPendingInvite,
   makeConnectMenuFinder,
+  makeDialogScopeFinder,
   makeScope,
   matchConnect,
   matchMore,
@@ -68,6 +68,11 @@ export function connectWithNote(message: string, hooks: ConnectHooks = {}): Conn
 async function runConnectSequence(message: string, hooks: ConnectHooks): Promise<void> {
   const LOG = (msg: string) => hooks.onLog?.(msg);
   const { inScope } = makeScope();
+  // Snapshot before any clicking, so the note modal is identified by "appeared after this
+  // point" rather than "last [role=dialog] on the page" — a persistent LinkedIn UI element
+  // (e.g. the messaging overlay) can also carry that role and would otherwise be mistaken
+  // for the modal we're waiting on.
+  const findDialogScope = makeDialogScopeFinder();
 
   const directConnect = Array.from(document.querySelectorAll('button, a')).find(
     b => inScope(b) && matchConnect(b)
@@ -106,13 +111,13 @@ async function runConnectSequence(message: string, hooks: ConnectHooks): Promise
   // click) matters too: LinkedIn sometimes replaces the whole dialog element with a new one for
   // the note step rather than mutating it in place, which would leave a captured-once scope
   // pointing at a stale, already-removed node.
-  const addNote = await pollFor(() => findAddNote(findActiveDialogScope()), 10000);
+  const addNote = await pollFor(() => findAddNote(findDialogScope()), 10000);
   if (addNote) {
     (addNote as HTMLElement).click();
-    await pollFor(() => deepQ('textarea', findActiveDialogScope()), 5000);
+    await pollFor(() => deepQ('textarea', findDialogScope()), 5000);
   }
 
-  const ta = deepQ('textarea', findActiveDialogScope()) as HTMLTextAreaElement | null;
+  const ta = deepQ('textarea', findDialogScope()) as HTMLTextAreaElement | null;
   if (ta) {
     fillTextarea(ta, message);
     LOG('Textarea filled');

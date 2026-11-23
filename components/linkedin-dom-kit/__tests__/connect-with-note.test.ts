@@ -122,6 +122,31 @@ describe('connectWithNote', () => {
     expect(modalTextarea?.value).toBe('Great to meet you!');
   });
 
+  it('ignores a pre-existing role="dialog" element (e.g. a messaging overlay) already open on the page', async () => {
+    document.body.innerHTML = `
+      <div role="dialog" id="messaging-overlay"><textarea id="chat-box"></textarea></div>
+      <h1>Jane Doe</h1>
+      <button aria-label="Invite Jane Doe to connect">Connect</button>
+    `;
+    const connectBtn = document.querySelector('button[aria-label="Invite Jane Doe to connect"]')!;
+    connectBtn.addEventListener('click', () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div role="dialog" id="note-dialog"><textarea id="note-textarea"></textarea></div>'
+      );
+    });
+
+    const result = connectWithNote('Great to meet you!');
+    expect(result).toBe('STARTED');
+
+    await vi.advanceTimersByTimeAsync(15000);
+
+    const chatBox = document.getElementById('chat-box') as HTMLTextAreaElement;
+    const modalTextarea = document.getElementById('note-textarea') as HTMLTextAreaElement;
+    expect(chatBox.value).toBe('');
+    expect(modalTextarea.value).toBe('Great to meet you!');
+  });
+
   it('reports NO_BUTTON via onError when neither Connect nor More can be found', async () => {
     document.body.innerHTML = `<h1>Jane Doe</h1>`;
     const onError = vi.fn();

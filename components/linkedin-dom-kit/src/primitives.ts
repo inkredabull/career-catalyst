@@ -44,14 +44,24 @@ export function deepQ(sel: string, root: ParentNode = document): Element | null 
 
 /**
  * LinkedIn's invite-note modal (like most of its other modals) renders with
- * role="dialog". Finding the active one lets callers scope a textarea/button
- * search to it instead of the whole document — see `deepQ`'s doc comment for
- * why that scoping matters. Falls back to `document` if no dialog is open,
- * which preserves prior (document-wide) behavior exactly.
+ * role="dialog" — but so can other, unrelated UI already open on the page
+ * (e.g. a persistent messaging overlay), and simply picking "whichever
+ * [role=dialog] is last in the document" can land on one of those instead.
+ * Call this once, before clicking anything, to snapshot what's already
+ * open; the returned finder then only ever considers dialogs that didn't
+ * exist at that point — the same before/after diffing `makeConnectMenuFinder`
+ * already uses for the "More" dropdown, applied here to the note modal.
+ * Falls back to `document` if no new dialog has appeared, which preserves
+ * plain document-wide search exactly.
  */
-export function findActiveDialogScope(): ParentNode {
-  const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(isVisible);
-  return dialogs[dialogs.length - 1] ?? document;
+export function makeDialogScopeFinder(): () => ParentNode {
+  const preExisting = new Set(document.querySelectorAll('[role="dialog"]'));
+  return function findDialogScope(): ParentNode {
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(
+      d => isVisible(d) && !preExisting.has(d)
+    );
+    return dialogs[dialogs.length - 1] ?? document;
+  };
 }
 
 /**
