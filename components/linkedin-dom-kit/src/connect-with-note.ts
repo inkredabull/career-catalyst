@@ -99,20 +99,20 @@ async function runConnectSequence(message: string, hooks: ConnectHooks): Promise
   }
 
   LOG('Polling for "Add a note" (up to 10s)');
-  // Scope to the modal that just opened, not the whole page — a profile page can already have
-  // other, unrelated <textarea>s in the DOM (hidden comment boxes, chat widgets) before this
-  // modal appears, and an unscoped search can silently fill the wrong one and report success.
-  const dialogScope = await pollFor(() => {
-    const scope = findActiveDialogScope();
-    return scope !== document ? scope : null;
-  }, 5000) ?? findActiveDialogScope();
-  const addNote = await pollFor(() => findAddNote(dialogScope), 10000);
+  // Scope each lookup to whichever dialog is active *at that moment*, not the whole page — a
+  // profile page can already have other, unrelated <textarea>s in the DOM (hidden comment boxes,
+  // chat widgets) before any modal opens, so an unscoped search can silently fill the wrong one.
+  // Re-resolving fresh each time (rather than reusing one scope captured before the "Add a note"
+  // click) matters too: LinkedIn sometimes replaces the whole dialog element with a new one for
+  // the note step rather than mutating it in place, which would leave a captured-once scope
+  // pointing at a stale, already-removed node.
+  const addNote = await pollFor(() => findAddNote(findActiveDialogScope()), 10000);
   if (addNote) {
     (addNote as HTMLElement).click();
-    await pollFor(() => deepQ('textarea', dialogScope), 5000);
+    await pollFor(() => deepQ('textarea', findActiveDialogScope()), 5000);
   }
 
-  const ta = deepQ('textarea', dialogScope) as HTMLTextAreaElement | null;
+  const ta = deepQ('textarea', findActiveDialogScope()) as HTMLTextAreaElement | null;
   if (ta) {
     fillTextarea(ta, message);
     LOG('Textarea filled');

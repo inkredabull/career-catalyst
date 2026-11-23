@@ -228,16 +228,12 @@ var CareerCatalystDOM = (() => {
       await sleep(1e3);
     }
     LOG('Polling for "Add a note" (up to 10s)');
-    const dialogScope = await pollFor(() => {
-      const scope = findActiveDialogScope();
-      return scope !== document ? scope : null;
-    }, 5e3) ?? findActiveDialogScope();
-    const addNote = await pollFor(() => findAddNote(dialogScope), 1e4);
+    const addNote = await pollFor(() => findAddNote(findActiveDialogScope()), 1e4);
     if (addNote) {
       addNote.click();
-      await pollFor(() => deepQ("textarea", dialogScope), 5e3);
+      await pollFor(() => deepQ("textarea", findActiveDialogScope()), 5e3);
     }
-    const ta = deepQ("textarea", dialogScope);
+    const ta = deepQ("textarea", findActiveDialogScope());
     if (ta) {
       fillTextarea(ta, message);
       LOG("Textarea filled");

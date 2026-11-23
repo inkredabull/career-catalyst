@@ -87,6 +87,41 @@ describe('connectWithNote', () => {
     expect(modalTextarea.value).toBe('Great to meet you!');
   });
 
+  it('fills the textarea after the "Add a note" click swaps in a brand-new dialog element', async () => {
+    document.body.innerHTML = `
+      <h1>Jane Doe</h1>
+      <button aria-label="Invite Jane Doe to connect">Connect</button>
+    `;
+    const connectBtn = document.querySelector('button[aria-label="Invite Jane Doe to connect"]')!;
+    connectBtn.addEventListener('click', () => {
+      // First dialog: just the "Add a note" / "Send without a note" choice, no textarea yet.
+      // The "Add a note" button's own click handler is wired up here too (not after some delay),
+      // so there's no race between the test attaching it and runConnectSequence's poll firing it.
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div role="dialog" id="choice-dialog"><button aria-label="Add a note">Add a note</button></div>'
+      );
+      document.querySelector('button[aria-label="Add a note"]')!.addEventListener('click', () => {
+        // LinkedIn replaces the first dialog outright with a second, distinct dialog element
+        // containing the textarea — not a mutation of the same node.
+        document.getElementById('choice-dialog')!.remove();
+        document.body.insertAdjacentHTML(
+          'beforeend',
+          '<div role="dialog" id="note-dialog"><textarea id="note-textarea"></textarea></div>'
+        );
+      });
+    });
+
+    const result = connectWithNote('Great to meet you!');
+    expect(result).toBe('STARTED');
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    const modalTextarea = document.getElementById('note-textarea') as HTMLTextAreaElement | null;
+    expect(modalTextarea).not.toBeNull();
+    expect(modalTextarea?.value).toBe('Great to meet you!');
+  });
+
   it('reports NO_BUTTON via onError when neither Connect nor More can be found', async () => {
     document.body.innerHTML = `<h1>Jane Doe</h1>`;
     const onError = vi.fn();
