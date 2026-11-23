@@ -147,6 +147,35 @@ describe('connectWithNote', () => {
     expect(modalTextarea.value).toBe('Great to meet you!');
   });
 
+  it('fills the textarea even when the modal (with no separate "Add a note" button) renders slowly', async () => {
+    document.body.innerHTML = `
+      <h1>Jane Doe</h1>
+      <button aria-label="Invite Jane Doe to connect">Connect</button>
+    `;
+    const connectBtn = document.querySelector('button[aria-label="Invite Jane Doe to connect"]')!;
+    connectBtn.addEventListener('click', () => {
+      // Slow-rendering LinkedIn flow: no "Add a note" button ever appears (the note box is
+      // already expanded by default), and the dialog itself only shows up well after the
+      // "Add a note" poll (10s) would already have given up — proving the final textarea
+      // lookup needs its own poll window, not a single point-in-time check.
+      setTimeout(() => {
+        document.body.insertAdjacentHTML(
+          'beforeend',
+          '<div role="dialog" id="note-dialog"><textarea id="note-textarea"></textarea></div>'
+        );
+      }, 15000);
+    });
+
+    const result = connectWithNote('Great to meet you!');
+    expect(result).toBe('STARTED');
+
+    await vi.advanceTimersByTimeAsync(25000);
+
+    const modalTextarea = document.getElementById('note-textarea') as HTMLTextAreaElement | null;
+    expect(modalTextarea).not.toBeNull();
+    expect(modalTextarea?.value).toBe('Great to meet you!');
+  });
+
   it('reports NO_BUTTON via onError when neither Connect nor More can be found', async () => {
     document.body.innerHTML = `<h1>Jane Doe</h1>`;
     const onError = vi.fn();

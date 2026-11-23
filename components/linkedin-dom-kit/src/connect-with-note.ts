@@ -117,7 +117,17 @@ async function runConnectSequence(message: string, hooks: ConnectHooks): Promise
     await pollFor(() => deepQ('textarea', findDialogScope()), 5000);
   }
 
-  const ta = deepQ('textarea', findDialogScope()) as HTMLTextAreaElement | null;
+  // A single one-shot lookup here was too brittle: on flows where the note
+  // box is already expanded in the invite modal (no separate "Add a note"
+  // button ever appears, so the poll above always exhausts its full 10s),
+  // LinkedIn can still be slow enough to not have rendered the textarea the
+  // instant that poll gives up — this gives it another window to show up
+  // rather than failing on a single mistimed check.
+  LOG('Polling for the textarea itself (up to 8s)');
+  const ta = (await pollFor(
+    () => deepQ('textarea', findDialogScope()),
+    8000
+  )) as HTMLTextAreaElement | null;
   if (ta) {
     fillTextarea(ta, message);
     LOG('Textarea filled');

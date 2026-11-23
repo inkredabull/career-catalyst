@@ -239,7 +239,11 @@ var CareerCatalystDOM = (() => {
       addNote.click();
       await pollFor(() => deepQ("textarea", findDialogScope()), 5e3);
     }
-    const ta = deepQ("textarea", findDialogScope());
+    LOG("Polling for the textarea itself (up to 8s)");
+    const ta = await pollFor(
+      () => deepQ("textarea", findDialogScope()),
+      8e3
+    );
     if (ta) {
       fillTextarea(ta, message);
       LOG("Textarea filled");
