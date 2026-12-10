@@ -149,3 +149,5 @@ packages/
 temp-*.scpt
 *-suggestions.md
 *.tar.gz
+.vercel
+.env*
